@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    :root{font-family:Inter,Arial,sans-serif;color:#182230;background:#f4f6f9}
+    body{margin:0;padding:24px}main{max-width:1180px;margin:auto}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+    h1{margin:0}small,.muted{color:#687586}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}
+    .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    section,.metric{background:white;border:1px solid #e5e9ef;border-radius:12px;padding:18px}
+    .metric b{font-size:28px;display:block;margin-top:8px}
+    label{display:block;font-size:13px;font-weight:600;margin:10px 0 5px}
+    input,select{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccd4df;border-radius:7px;background:white}
+    button{border:0;border-radius:7px;padding:10px 14px;background:#175bcc;color:white;cursor:pointer;margin-top:12px}
+    button.alt{background:#536273}button:disabled{opacity:.5}
+    .row{padding:10px 0;border-bottom:1px solid #edf0f4;font-size:14px}
+    .notice{background:#fff7e6;border:1px solid #f3d28c;border-radius:9px;padding:12px;margin:16px 0;font-size:13px}
+    .msg{font-size:13px;margin-top:8px;white-space:pre-wrap}
+    @media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}.cols{grid-template-columns:1fr}}
+  </style>
+</head>
+<body><main>
+<header><div><h1>OpenClinic Automation</h1><small>Independent clinic operations demo · v0.1.0</small></div><button class="alt" onclick="refresh()">Refresh dashboard</button></header>
+<div class="notice"><b>Demo environment:</b> Synthetic sample records only. Do not enter real patient information. This prototype is not a production EHR and has not undergone a full security or privacy review.</div>
+<div class="grid">
+  <div class="metric">Patients<b id="mPatients">—</b></div>
+  <div class="metric">Upcoming bookings<b id="mAppointments">—</b></div>
+  <div class="metric">Active doctors<b id="mDoctors">—</b></div>
+  <div class="metric">Low-stock items<b id="mStock">—</b></div>
+</div>
+<div class="cols">
+<section><h2>Register demo patient</h2>
+<label>Full name</label><input id="pName" placeholder="e.g. Jordan Example">
+<label>Phone</label><input id="pPhone" placeholder="e.g. 9000000010">
+<label>Email</label><input id="pEmail" placeholder="name@example.test">
+<label>Date of birth</label><input id="pDob" type="date">
+<label>Branch</label><select id="pBranch"></select>
+<label><input id="pConsent" type="checkbox" style="width:auto"> Consent to appointment contact</label>
+<button onclick="savePatient()">Save patient</button><div id="pMsg" class="msg"></div>
+</section>
+<section><h2>Book appointment</h2>
+<label>Patient</label><select id="aPatient"></select>
+<label>Branch</label><select id="aBranch" onchange="loadDoctors()"></select>
+<label>Doctor</label><select id="aDoctor"></select>
+<label>Date and time</label><input id="aStart" type="datetime-local">
+<label>Service</label><select id="aService"><option>Consultation</option><option>Dental examination</option><option>Follow-up</option><option>Orthodontic consultation</option></select>
+<label>Duration</label><select id="aDuration"><option value="30">30 minutes</option><option value="60">60 minutes</option></select>
+<button onclick="book()">Book appointment</button><div id="aMsg" class="msg"></div>
+</section>
+<section><h2>Upcoming appointments</h2><div id="appointmentList" class="muted">Loading…</div></section>
+<section><h2>Inventory alerts</h2><div id="stockList" class="muted">Loading…</div></section>
+<section><h2>Schedule follow-up</h2>
+<label>Patient</label><select id="fPatient"></select>
+<label>Due date</label><input id="fDue" type="datetime-local">
+<label>Reason</label><input id="fReason" placeholder="Routine follow-up">
+<button onclick="saveFollowUp()">Create follow-up</button><div id="fMsg" class="msg"></div>
+<h3>Pending follow-ups</h3><div id="followList" class="muted"></div>
+</section>
+<section><h2>Inventory adjustment</h2>
+<label>Item</label><select id="iItem"></select>
+<label>Change in quantity (+/-)</label><input id="iDelta" type="number" value="1">
+<button onclick="adjustStock()">Update stock</button><div id="iMsg" class="msg"></div>
+<div id="inventoryList"></div>
+</section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+let branches=[],patients=[],doctors=[],inventory=[];
+function api(fn,arg,ok,fail){let r=google.script.run.withSuccessHandler(ok).withFailureHandler(e=>fail(e.message||String(e)));arg===undefined?r[fn]():r[fn](arg);}
+function msg(id,t,bad=false){$(id).textContent=t;$(id).style.color=bad?'#b42318':'#167044';}
+function options(id,items,value,label){$(id).innerHTML='';items.forEach(x=>{let o=document.createElement('option');o.value=x[value];o.textContent=x[label];$(id).appendChild(o);});}
+function refresh(){
+ api('getDashboardData',undefined,d=>{
+  $('mPatients').textContent=d.counts.patients;$('mAppointments').textContent=d.counts.upcoming;$('mDoctors').textContent=d.counts.doctors;$('mStock').textContent=d.counts.lowStock;
+  branches=d.branches;options('pBranch',branches,'branchId','name');options('aBranch',branches,'branchId','name');
+  $('appointmentList').innerHTML=d.appointments.map(a=>`<div class="row"><b>${esc(a.patientName)}</b> · ${esc(a.service)}<br><small>${new Date(a.startAt).toLocaleString()} · ${esc(a.status)}</small></div>`).join('')||'No appointments yet.';
+  $('stockList').innerHTML=d.lowStock.map(i=>`<div class="row">${esc(i.name)} — ${i.quantity} ${esc(i.unit)} (reorder at ${i.reorderLevel})</div>`).join('')||'No low-stock alerts.';
+  loadPatients();loadDoctors();loadInventory();loadFollowUps();
+ },e=>alert(e));
+}
+function loadPatients(){api('listPatients','',p=>{patients=p;['aPatient','fPatient'].forEach(id=>options(id,p,'patientId','fullName'));},alert);}
+function loadDoctors(){api('listDoctors',$('aBranch').value,d=>{doctors=d;options('aDoctor',d,'doctorId','name');},alert);}
+function loadInventory(){api('listInventory',undefined,d=>{inventory=d;options('iItem',d,'itemId','name');$('inventoryList').innerHTML=d.map(i=>`<div class="row">${esc(i.name)}: ${i.quantity} ${esc(i.unit)}</div>`).join('');},alert);}
+function loadFollowUps(){api('listFollowUps',undefined,d=>{$('followList').innerHTML=d.map(f=>`<div class="row">${esc(f.patientName)} · ${esc(f.reason)} · ${new Date(f.dueAt).toLocaleString()} <button class="alt" onclick="done('${f.followUpId}')">Done</button></div>`).join('')||'No pending follow-ups.';},alert);}
+function savePatient(){
+ let d={fullName:$('pName').value,phone:$('pPhone').value,email:$('pEmail').value,dob:$('pDob').value,branchId:$('pBranch').value,consentToContact:$('pConsent').checked};
+ api('createPatient',d,r=>{msg('pMsg','Created demo patient '+r.patientId);$('pName').value='';$('pPhone').value='';loadPatients();},e=>msg('pMsg',e,true));
+}
+function book(){
+ let d={patientId:$('aPatient').value,branchId:$('aBranch').value,doctorId:$('aDoctor').value,startAt:$('aStart').value,service:$('aService').value,durationMinutes:$('aDuration').value};
+ api('createAppointment',d,r=>{msg('aMsg','Booked '+r.appointmentId);refresh();},e=>msg('aMsg',e,true));
+}
+function saveFollowUp(){
+ let d={patientId:$('fPatient').value,dueAt:$('fDue').value,reason:$('fReason').value};
+ api('createFollowUp',d,r=>{msg('fMsg','Created '+r.followUpId);loadFollowUps();},e=>msg('fMsg',e,true));
+}
+function done(id){api('markFollowUpDone',id,()=>loadFollowUps(),alert);}
+function adjustStock(){api('updateInventory',[$('iItem').value,Number($('iDelta').value)],r=>{msg('iMsg','Updated quantity: '+r.quantity);loadInventory();refresh();},e=>msg('iMsg',e,true));}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+refresh();
+</script></body></html>

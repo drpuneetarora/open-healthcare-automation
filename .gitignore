@@ -1,0 +1,10 @@
+# Secrets and local files
+.env
+*.pem
+*.key
+*.p12
+credentials.json
+token.json
+.clasp.json
+node_modules/
+.DS_Store
